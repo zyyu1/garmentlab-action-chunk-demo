@@ -1,0 +1,9 @@
+{
+  "base": "345be67272aff98a086f89578c1ac1fbfd12b74b",
+  "single_data": "1ed533e81c547b8d718950e08c3fb66cc50f0b36261cc77c91090f112d3f8c15",
+  "h4_checkpoint": "ff8c694516eb8940e089aeb0a380daab6da0d84e9ab53aeaa6cd302c9a6c21d5",
+  "h4_stats": "fe5df5c45fb29f0c96d38a7d6cae8b8f19464c51884ae6631bdaa3dc16d553fb",
+  "dev": {"flat": [4110,4111,4112,4113,4114], "perturbed": [4215,4216,4217,4218,4219], "crumpled": [4313,4314,4315,4316,4317]},
+  "pilot": ["control", "wait"],
+  "approved_gpu_hours": 0
+}
