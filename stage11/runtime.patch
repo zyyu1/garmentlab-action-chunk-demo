@@ -1,0 +1,164 @@
+diff --git a/day4-actionchunk-test/stage6/a5_bc_single.py b/day4-actionchunk-test/stage6/a5_bc_single.py
+index c083184..eacf25d 100644
+--- a/day4-actionchunk-test/stage6/a5_bc_single.py
++++ b/day4-actionchunk-test/stage6/a5_bc_single.py
+@@ -1,27 +1,6 @@
+-"""Stage 6 minimal single-step BC closed-loop entry.
+-
+-What this runner does
+----------------------
+-* Reuses the frozen Stage 4/5 candidate initialization, task material patches,
+-  Backend classes and 331-frame release recorder from the Stage 5 app.
+-* Loads the existing Stage 5 reduced ``single`` checkpoint and train-only
+-  ``stats.json`` through ``training/bc_policy.py``.
+-* At every public action: observe -> predict -> execute.  It never injects an
+-  expert waypoint, expert recovery action or expert fold arc.
+-* L1 (flat) budget is <= 7 public actions; L2/L3 (perturbed/crumpled) <= 12.
+-* The policy decides *when* to release.  The terminal OPEN target is the frozen
+-  public release/retreat target (current EE + [0, 0, 0.15] m); that override is
+-  recorded explicitly and is not an expert fold action.
+-* The original ``a5_capture.release_window`` records the [0..330] frame window,
+-  the original clock, ``success_trace.npz`` and the evidence retention samples.
+-* The original ``stage4_success_v1.evaluate`` is called through
+-  ``stage6/bc_eval_adapter.py``.  Success additionally requires the terminal
+-  release/retreat event, a complete 331-frame trace, the original clock match,
+-  complete evidence and a consistent read-only step hook.  Missing terminal or
+-  evidence conditions can never be reported as success.
+-
+-This file is Stage 6 code; it does not modify the frozen candidate/app files.
+-It is intended to run on the GPU host, not in the offline validation round.
++"""Stage 11 H4 development entry.
++
++Frozen H4 only. Preserve predicted terminal OPEN and the original BC gates.
+ """
+ from __future__ import annotations
+ 
+@@ -51,9 +30,9 @@
+ 
+ # Stage 5 reduced 50/10/10 identity (README §6 and local hashes).
+ EXPECTED_CHECKPOINT_SHA256 = (
+-    '5bff9e671c54b5240b93fefb5c67507987553153bad4b5ca0a5bb92d20e48ad6')
++    'ff8c694516eb8940e089aeb0a380daab6da0d84e9ab53aeaa6cd302c9a6c21d5')
+ EXPECTED_STATS_SHA256 = (
+-    '8f1788d11803be7e22729758cf071f68d49ec5bae80aa387a3327112fcae746a')
++    'fe5df5c45fb29f0c96d38a7d6cae8b8f19464c51884ae6631bdaa3dc16d553fb')
+ 
+ 
+ # ----------------------------------------------------------------------
+@@ -1674,7 +1653,7 @@ def _finalize(rt, out, result, case, budget, hook, evidence, obs_rows):
+ # ----------------------------------------------------------------------
+ def _parse_args():
+     parser = argparse.ArgumentParser(
+-        description='Stage 6 minimal single-step BC closed-loop entry')
++        description='Stage 11 H4 development entry')
+     parser.add_argument('--initial-dir', type=Path, required=True,
+                         help='passed Stage 4/5 initial case directory')
+     parser.add_argument('--checkpoint', type=Path, default=None,
+@@ -1701,7 +1680,17 @@ def _parse_args():
+                         help='H4 chunk actions executed before re-observing')
+     parser.add_argument('--policy-device', choices=('cpu', 'cuda'), default='cpu',
+                         help='policy forward device; Stage 8 timing uses cuda')
+-    return parser.parse_args()
++    parser.add_argument('--arm', required=True,
++                        choices=('control', 'wait', 'refresh', 'wait-refresh'))
++    args = parser.parse_args()
++    if (args.policy != 'h4' or args.skip_identity_check or args.max_actions is not None
++            or args.out_dir is None or args.out_root is not None
++            or args.checkpoint is None or args.stats is None):
++        parser.error('Stage 11 requires H4, full budget, explicit checkpoint/stats/out-dir and verified identity')
++    root = HERE.parent / 'results'
++    if root.is_symlink() or not args.out_dir.resolve().is_relative_to(root.resolve()):
++        parser.error('use a fresh directory below the Stage 11 results directory')
++    return args
+ 
+ 
+ def _collect_code_files(rt):
+@@ -1709,6 +1698,8 @@ def _collect_code_files(rt):
+         HERE / 'a5_bc_single.py',
+         HERE / 'h4_policy.py',
+         HERE / 'h4_runner.py',
++        HERE / 'recovery.py',
++        HERE / 'dev.csv',
+         HERE / 'step_hook.py',
+         HERE / 'bc_eval_adapter.py',
+         rt.training / 'bc_policy.py',
+@@ -1760,6 +1751,9 @@ def main():
+                          % (level_limit, level))
+     budget = int(args.max_actions if args.max_actions is not None else level_limit)
+ 
++    from recovery import verify_initial
++    dev_seed = verify_initial(level, {name: _sha256(init_dir / name)
++                                     for name in ('result.json', 'initial_geometry.npz')})
+     checkpoint = resolve_checkpoint(args.checkpoint)
+     stats = resolve_stats(args.stats)
+     checkpoint_sha = _sha256(checkpoint)
+@@ -1799,8 +1793,10 @@ def main():
+ 
+     code_files = _collect_code_files(rt)
+     result = {
+-        'probe_version': 'stage6-bc-single-v1',
+-        'scope': ('Stage 6 minimal single-step BC closed-loop; no formal '
++        'probe_version': 'stage11-h4-dev-v1',
++        'stage11_arm': args.arm,
++        'stage11_dev_seed': dev_seed,
++        'scope': ('Stage 11 H4 development; no formal '
+                   'Day4 success claim'),
+         'utc': datetime.now(timezone.utc).isoformat(),
+         'passed': False,
+@@ -1842,10 +1838,10 @@ def main():
+             'checkpoint_sha256': checkpoint_sha,
+             'stats': str(stats),
+             'stats_sha256': stats_sha,
+-            'mode': 'single',
++            'mode': 'h4',
+             'obs_dim': 1340,
+             'device': args.policy_device,
+-            'source': ('Stage 5 reduced 50/10/10 single best.pt + '
++            'source': ('Stage 7 H4 best_val.pt + '
+                        'train-only stats.json'),
+         },
+     }
+diff --git a/day4-actionchunk-test/stage6/h4_runner.py b/day4-actionchunk-test/stage6/h4_runner.py
+index a1218a2..1751978 100644
+--- a/day4-actionchunk-test/stage6/h4_runner.py
++++ b/day4-actionchunk-test/stage6/h4_runner.py
+@@ -13,6 +13,7 @@ import numpy as np
+ 
+ def run_policy_h4(rt, backend, out, result, evidence, case, level, args,
+                   local_points, policy, initial, obs_rows=None):
++    from recovery import wait_after_release
+     base = sys.modules.get('a5_bc_single') or sys.modules['__main__']
+     observe = base._observe
+     engaged_state = base._engaged_state
+@@ -248,6 +249,7 @@ def run_policy_h4(rt, backend, out, result, evidence, case, level, args,
+                           'inference_ms': call['inference_ms'],
+                           'remaining_budget': remaining_budget,
+                           'execute_k': int(args.execute_k)}), flush=True)
++        refresh = False
+         j = 0
+         terminal = False
+         try:
+@@ -263,6 +265,14 @@ def run_policy_h4(rt, backend, out, result, evidence, case, level, args,
+                     'terminal': bool(terminal),
+                 })
+                 j += 1
++                if (label == 'bc_recovery_release'
++                        and not engaged_state(backend)['engaged']):
++                    if args.arm in ('wait', 'wait-refresh'):
++                        wait_after_release(rt, backend, result)
++                    if args.arm in ('refresh', 'wait-refresh'):
++                        refresh = True
++                        call['stop_reason'] = 'recovery_refresh'
++                        break
+                 if terminal:
+                     call['stop_reason'] = 'terminal_release'
+                     break
+@@ -279,7 +289,7 @@ def run_policy_h4(rt, backend, out, result, evidence, case, level, args,
+             raise
+         if not terminal:
+             for k in range(j, 4):
+-                reason = ('budget' if remaining_budget < 4
++                reason = ('recovery_refresh' if refresh else 'budget' if remaining_budget < 4
+                           else 'execute_k' if limit < 4 else 'stopped')
+                 call_obs_rows[k]['action_label'] = 'discarded_%03d' % (
+                     start_action + k)
